@@ -1,0 +1,121 @@
+import glob
+import os
+import re
+import shutil
+import subprocess
+import sys
+
+def update_toml_key(content: str, key: str, value_literal: str) -> str:
+    pattern = rf"(?m)^(#\s*)?{re.escape(key)}\s*=.*$"
+    replacement = f"{key} = {value_literal}"
+    if re.search(pattern, content):
+        return re.sub(pattern, replacement, content, count=1)
+    return content + f"\n{replacement}\n"
+
+def build_config():
+    src = "config.example.toml" if os.path.exists("config.example.toml") else "config.toml"
+    with open(src, "r", encoding="utf-8") as f:
+        cfg = f.read()
+
+    gemini_key = os.environ.get("GEMINI_API_KEY", "").strip()
+    pexels_key = os.environ.get("PEXELS_API_KEY", "").strip()
+    pixabay_key = os.environ.get("PIXABAY_API_KEY", "").strip()
+
+    if not gemini_key:
+        raise RuntimeError("Missing GEMINI_API_KEY secret.")
+    if not pexels_key and not pixabay_key:
+        raise RuntimeError("Missing PEXELS_API_KEY or PIXABAY_API_KEY secret.")
+
+    cfg = update_toml_key(cfg, "llm_provider", '"gemini"')
+    cfg = update_toml_key(cfg, "gemini_api_key", f'"{gemini_key}"')
+    cfg = update_toml_key(cfg, "gemini_model_name", '"gemini-2.5-flash"')
+    cfg = update_toml_key(cfg, "subtitle_provider", '"edge"')
+
+    if pexels_key:
+        cfg = update_toml_key(cfg, "video_source", '"pexels"')
+        cfg = update_toml_key(cfg, "pexels_api_keys", f'["{pexels_key}"]')
+    else:
+        cfg = update_toml_key(cfg, "video_source", '"pixabay"')
+        cfg = update_toml_key(cfg, "pixabay_api_keys", f'["{pixabay_key}"]')
+
+    with open("config.toml", "w", encoding="utf-8") as f:
+        f.write(cfg)
+
+def parse_topic_file(path: str) -> tuple[str, str]:
+    with open(path, "r", encoding="utf-8") as f:
+        raw = f.read().strip()
+    aspect = "16:9"
+    lines = []
+    for line in raw.splitlines():
+        if line.upper().startswith("ASPECT:"):
+            val = line.split(":", 1)[1].strip()
+            if val in {"16:9", "9:16", "1:1"}:
+                aspect = val
+        else:
+            lines.append(line)
+    subject = "\n".join(lines).strip()
+    return subject, aspect
+
+def main():
+    os.makedirs("rendered_videos", exist_ok=True)
+    os.makedirs("release_videos", exist_ok=True)
+    topic_files = sorted(glob.glob("topics/*.txt"))
+    if not topic_files:
+        print("No .txt files found in topics/.")
+        return
+
+    build_config()
+    failed = []
+
+    for topic_path in topic_files:
+        slug = re.sub(r"[^a-zA-Z0-9_-]", "_", os.path.splitext(os.path.basename(topic_path))[0]).lower()
+        out_mp4 = os.path.join("rendered_videos", f"{slug}.mp4")
+        if os.path.exists(out_mp4):
+            print(f"Skipping {slug} (already in rendered_videos/).")
+            continue
+
+        subject, aspect = parse_topic_file(topic_path)
+        if not subject:
+            print(f"Skipping empty topic file: {topic_path}")
+            continue
+
+        print(f"=== Rendering {slug} (aspect={aspect}) ===")
+        tasks_dir = os.path.join("storage", "tasks")
+        before = set(os.listdir(tasks_dir)) if os.path.exists(tasks_dir) else set()
+
+        cmd = [
+            "uv", "run", "python", "cli.py",
+            "--video-subject", subject,
+            "--video-aspect", aspect,
+            "--stop-at", "video",
+        ]
+        res = subprocess.run(cmd, text=True, timeout=1500)
+        if res.returncode != 0:
+            print(f"[ERROR] CLI failed for {slug}")
+            failed.append(slug)
+            continue
+
+        after = set(os.listdir(tasks_dir)) if os.path.exists(tasks_dir) else set()
+        new_dirs = list(after - before)
+        candidates = []
+        for d in (new_dirs or list(after)):
+            candidates.extend(glob.glob(os.path.join(tasks_dir, d, "final-*.mp4")))
+        if not candidates:
+            print(f"[ERROR] No final MP4 produced for {slug}")
+            failed.append(slug)
+            continue
+
+        newest = max(candidates, key=os.path.getmtime)
+        shutil.copy2(newest, out_mp4)
+        shutil.copy2(newest, os.path.join("release_videos", f"{slug}.mp4"))
+        print(f"[DONE] Saved {out_mp4}")
+
+        for d in new_dirs:
+            shutil.rmtree(os.path.join(tasks_dir, d), ignore_errors=True)
+
+    if failed:
+        print(f"Failed topics: {', '.join(failed)}")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
