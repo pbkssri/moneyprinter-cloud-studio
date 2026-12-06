@@ -82,20 +82,123 @@ def build_config() -> str:
     return video_source
 
 
-def parse_topic_file(path: str) -> tuple[str, str]:
+def parse_topic_file(path: str) -> dict:
     with open(path, "r", encoding="utf-8") as f:
         raw = f.read().strip()
-    aspect = "16:9"
-    lines = []
+
+    meta: dict = {
+        "title": "",
+        "category": "",
+        "aspect": "9:16",
+        "language": "",
+        "voice": "",
+        "voice_rate": "",
+        "clip_duration": "",
+        "bgm_type": "random",
+        "bgm_volume": "",
+        "subtitles": None,
+        "subtitle_position": "",
+        "subtitle_mode": "",
+        "video_terms": "",
+        "script": "",
+        "subject": "",
+    }
+
+    header_map = {
+        "TITLE": "title",
+        "CATEGORY": "category",
+        "ASPECT": "aspect",
+        "LANGUAGE": "language",
+        "VOICE": "voice",
+        "VOICE_RATE": "voice_rate",
+        "CLIP_DURATION": "clip_duration",
+        "BGM_TYPE": "bgm_type",
+        "BGM_VOLUME": "bgm_volume",
+        "SUBTITLES": "subtitles",
+        "SUBTITLE_POSITION": "subtitle_position",
+        "SUBTITLE_MODE": "subtitle_mode",
+        "VIDEO_TERMS": "video_terms",
+    }
+
+    in_script = False
+    script_lines = []
+    fallback_lines = []
+
     for line in raw.splitlines():
-        if line.upper().startswith("ASPECT:"):
-            val = line.split(":", 1)[1].strip()
-            if val in {"16:9", "9:16", "1:1"}:
-                aspect = val
-        else:
-            lines.append(line)
-    subject = "\n".join(lines).strip()
-    return subject, aspect
+        stripped = line.strip()
+        if not in_script and stripped.upper() == "[SCRIPT]":
+            in_script = True
+            continue
+
+        if in_script:
+            script_lines.append(line)
+            continue
+
+        if ":" in line:
+            key, val = line.split(":", 1)
+            norm_key = key.strip().upper()
+            val = val.strip()
+            if norm_key in header_map:
+                field = header_map[norm_key]
+                if field == "aspect":
+                    if val in {"16:9", "9:16", "1:1"}:
+                        meta["aspect"] = val
+                elif field == "subtitles":
+                    meta["subtitles"] = val.lower() in {"true", "yes", "1", "on"}
+                else:
+                    meta[field] = val
+                continue
+
+        if stripped:
+            fallback_lines.append(line)
+
+    meta["script"] = "\n".join(script_lines).strip()
+    meta["subject"] = meta["title"] or "\n".join(fallback_lines).strip()
+    return meta
+
+
+def build_cli_command(meta: dict, video_source: str) -> list[str]:
+    cmd = [
+        "uv",
+        "run",
+        "python",
+        "cli.py",
+        "--video-aspect",
+        meta["aspect"],
+        "--video-source",
+        video_source,
+        "--stop-at",
+        "video",
+    ]
+
+    if meta["script"]:
+        cmd.extend(["--video-script", meta["script"]])
+    if meta["subject"]:
+        cmd.extend(["--video-subject", meta["subject"]])
+    if meta["video_terms"]:
+        cmd.extend(["--video-terms", meta["video_terms"]])
+    if meta["language"]:
+        cmd.extend(["--video-language", meta["language"]])
+    if meta["voice"]:
+        cmd.extend(["--voice-name", meta["voice"]])
+    if meta["voice_rate"]:
+        cmd.extend(["--voice-rate", str(meta["voice_rate"])])
+    if meta["clip_duration"]:
+        cmd.extend(["--video-clip-duration", str(meta["clip_duration"])])
+    if meta["bgm_type"]:
+        cmd.extend(["--bgm-type", meta["bgm_type"]])
+    if meta["bgm_volume"]:
+        cmd.extend(["--bgm-volume", str(meta["bgm_volume"])])
+    if meta["subtitles"] is True:
+        cmd.append("--subtitle-enabled")
+    elif meta["subtitles"] is False:
+        cmd.append("--no-subtitle-enabled")
+    if meta["subtitle_position"]:
+        cmd.extend(["--subtitle-position", meta["subtitle_position"]])
+    if meta["subtitle_mode"]:
+        cmd.extend(["--subtitle-display-mode", meta["subtitle_mode"]])
+
+    return cmd
 
 
 def main():
@@ -118,29 +221,19 @@ def main():
             print(f"Skipping {slug} (already in rendered_videos/).")
             continue
 
-        subject, aspect = parse_topic_file(topic_path)
-        if not subject:
+        meta = parse_topic_file(topic_path)
+        if not meta["script"] and not meta["subject"]:
             print(f"Skipping empty topic file: {topic_path}")
             continue
 
-        print(f"=== Rendering {slug} (aspect={aspect}, source={video_source}) ===")
+        print(
+            f"=== Rendering {slug} (aspect={meta['aspect']}, "
+            f"source={video_source}, voice={meta['voice'] or 'default'}) ==="
+        )
         tasks_dir = os.path.join("storage", "tasks")
         before = set(os.listdir(tasks_dir)) if os.path.exists(tasks_dir) else set()
 
-        cmd = [
-            "uv",
-            "run",
-            "python",
-            "cli.py",
-            "--video-subject",
-            subject,
-            "--video-aspect",
-            aspect,
-            "--video-source",
-            video_source,
-            "--stop-at",
-            "video",
-        ]
+        cmd = build_cli_command(meta, video_source)
         res = subprocess.run(cmd, text=True, timeout=1500)
         if res.returncode != 0:
             print(f"[ERROR] CLI failed for {slug}")
