@@ -1,0 +1,72 @@
+name: Auto MoneyPrinter Video Pipeline
+
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'topics/*.txt'
+  workflow_dispatch:
+
+concurrency:
+  group: moneyprinter-sequential-queue
+  cancel-in-progress: false
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-render:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Install system dependencies (ffmpeg & imagemagick)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg imagemagick
+          if [ -f /etc/ImageMagick-6/policy.xml ]; then
+            sudo sed -i 's/none/read,write/g' /etc/ImageMagick-6/policy.xml
+          fi
+
+      - name: Install uv and Python 3.11
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Install project dependencies
+        run: |
+          uv python install 3.11
+          uv sync --frozen
+
+      - name: Generate videos from pending topics
+        env:
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          PEXELS_API_KEY: ${{ secrets.PEXELS_API_KEY }}
+          PIXABAY_API_KEY: ${{ secrets.PIXABAY_API_KEY }}
+        run: uv run python scripts/run_topics.py
+
+      - name: Commit rendered MP4s back to GitHub
+        if: always()
+        run: |
+          git config user.name "MoneyPrinter Bot"
+          git config user.email "bot@users.noreply.github.com"
+          git add rendered_videos/
+          if ! git diff --staged --quiet; then
+            git commit -m "chore: save rendered videos [skip ci]"
+            git pull --rebase origin main
+            git push
+          fi
+
+      - name: Upload MP4 videos to GitHub Release
+        if: always()
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: videos-${{ github.run_number }}
+          name: Rendered Videos #${{ github.run_number }}
+          files: release_videos/*.mp4
+          fail_on_unmatched_files: false
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
