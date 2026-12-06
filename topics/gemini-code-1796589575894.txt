@@ -1,0 +1,28 @@
+TITLE: The Quiet Relief of Building in Silence
+CATEGORY: deep_talk
+ASPECT: 9:16
+LANGUAGE: en-US
+VOICE: en-US-ChristopherNeural
+VOICE_RATE: 0.95
+CLIP_DURATION: 5
+BGM_TYPE: random
+BGM_VOLUME: 0.15
+SUBTITLES: true
+SUBTITLE_POSITION: center
+SUBTITLE_MODE: sentence
+VIDEO_TERMS: rain on window night, lone person walking dusk, quiet desk lamp night, misty mountain road, dark ocean waves, hands writing notebook, sunrise over quiet city
+
+[SCRIPT]
+Notice how heavy it feels to announce what you are going to build.
+The moment you talk about a dream, your mind collects a small burst of applause it has not earned yet.
+And slowly, the quiet hunger to actually do the work begins to fade.
+
+You do not owe anyone a preview.
+There is a deep relief in keeping your plans to yourself.
+No explanations. No pressure to prove you were right.
+Just you, the blank page, and the steady rhythm of showing up.
+
+Let your effort stay invisible while it takes shape.
+Protect the energy that used to go into talking, and pour it straight into the craft.
+
+Build quietly. Let the finished work speak when it is ready.
