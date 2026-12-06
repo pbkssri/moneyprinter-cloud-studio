@@ -1,9 +1,12 @@
 import glob
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import urllib.request
+
 
 def update_toml_key(content: str, key: str, value_literal: str) -> str:
     pattern = rf"(?m)^(#\s*)?{re.escape(key)}\s*=.*$"
@@ -11,6 +14,34 @@ def update_toml_key(content: str, key: str, value_literal: str) -> str:
     if re.search(pattern, content):
         return re.sub(pattern, replacement, content, count=1)
     return content + f"\n{replacement}\n"
+
+
+def resolve_gemini_model(api_key: str) -> str:
+    preferred = [
+        "gemini-3.5-flash-lite",
+        "gemini-3.6-flash",
+        "gemini-3.5-flash",
+        "gemini-3-flash-preview",
+    ]
+    try:
+        url = f"https://generativelanguage.googleapis.com/v1beta/models?key={api_key}"
+        with urllib.request.urlopen(url, timeout=15) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        available = [
+            m["name"].replace("models/", "")
+            for m in data.get("models", [])
+            if "generateContent" in m.get("supportedGenerationMethods", [])
+        ]
+        for candidate in preferred:
+            if candidate in available:
+                return candidate
+        flash_models = [m for m in available if "flash" in m and "gemini" in m]
+        if flash_models:
+            return sorted(flash_models)[-1]
+    except Exception as exc:
+        print(f"[WARN] Could not query live Gemini models ({exc}); using fallback.")
+    return "gemini-3.5-flash-lite"
+
 
 def build_config():
     src = "config.example.toml" if os.path.exists("config.example.toml") else "config.toml"
@@ -26,9 +57,12 @@ def build_config():
     if not pexels_key and not pixabay_key:
         raise RuntimeError("Missing PEXELS_API_KEY or PIXABAY_API_KEY secret.")
 
+    model_name = resolve_gemini_model(gemini_key)
+    print(f"Using Gemini model: {model_name}")
+
     cfg = update_toml_key(cfg, "llm_provider", '"gemini"')
     cfg = update_toml_key(cfg, "gemini_api_key", f'"{gemini_key}"')
-    cfg = update_toml_key(cfg, "gemini_model_name", '"gemini-2.5-flash"')
+    cfg = update_toml_key(cfg, "gemini_model_name", f'"{model_name}"')
     cfg = update_toml_key(cfg, "subtitle_provider", '"edge"')
 
     if pexels_key:
@@ -40,6 +74,7 @@ def build_config():
 
     with open("config.toml", "w", encoding="utf-8") as f:
         f.write(cfg)
+
 
 def parse_topic_file(path: str) -> tuple[str, str]:
     with open(path, "r", encoding="utf-8") as f:
@@ -55,6 +90,7 @@ def parse_topic_file(path: str) -> tuple[str, str]:
             lines.append(line)
     subject = "\n".join(lines).strip()
     return subject, aspect
+
 
 def main():
     os.makedirs("rendered_videos", exist_ok=True)
@@ -116,6 +152,7 @@ def main():
     if failed:
         print(f"Failed topics: {', '.join(failed)}")
         sys.exit(1)
+
 
 if __name__ == "__main__":
     main()
