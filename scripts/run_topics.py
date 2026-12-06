@@ -12,7 +12,7 @@ def update_toml_key(content: str, key: str, value_literal: str) -> str:
     pattern = rf"(?m)^(#\s*)?{re.escape(key)}\s*=.*$"
     replacement = f"{key} = {value_literal}"
     if re.search(pattern, content):
-        return re.sub(pattern, replacement, content, count=1)
+        return re.sub(pattern, lambda _: replacement, content, count=1)
     return content + f"\n{replacement}\n"
 
 
@@ -43,7 +43,7 @@ def resolve_gemini_model(api_key: str) -> str:
     return "gemini-3.5-flash-lite"
 
 
-def build_config():
+def build_config() -> str:
     src = "config.example.toml" if os.path.exists("config.example.toml") else "config.toml"
     with open(src, "r", encoding="utf-8") as f:
         cfg = f.read()
@@ -60,20 +60,26 @@ def build_config():
     model_name = resolve_gemini_model(gemini_key)
     print(f"Using Gemini model: {model_name}")
 
-    cfg = update_toml_key(cfg, "llm_provider", '"gemini"')
-    cfg = update_toml_key(cfg, "gemini_api_key", f'"{gemini_key}"')
-    cfg = update_toml_key(cfg, "gemini_model_name", f'"{model_name}"')
-    cfg = update_toml_key(cfg, "subtitle_provider", '"edge"')
+    cfg = update_toml_key(cfg, "llm_provider", json.dumps("gemini"))
+    cfg = update_toml_key(cfg, "gemini_api_key", json.dumps(gemini_key))
+    cfg = update_toml_key(cfg, "gemini_model_name", json.dumps(model_name))
+    cfg = update_toml_key(cfg, "subtitle_provider", json.dumps("edge"))
 
     if pexels_key:
-        cfg = update_toml_key(cfg, "video_source", '"pexels"')
-        cfg = update_toml_key(cfg, "pexels_api_keys", f'["{pexels_key}"]')
+        video_source = "pexels"
+        cfg = update_toml_key(cfg, "video_source", json.dumps("pexels"))
+        cfg = update_toml_key(cfg, "pexels_api_keys", json.dumps([pexels_key]))
     else:
-        cfg = update_toml_key(cfg, "video_source", '"pixabay"')
-        cfg = update_toml_key(cfg, "pixabay_api_keys", f'["{pixabay_key}"]')
+        video_source = "pixabay"
+        cfg = update_toml_key(cfg, "video_source", json.dumps("pixabay"))
+        cfg = update_toml_key(cfg, "pixabay_api_keys", json.dumps([pixabay_key]))
+
+    print(f"Using video source: {video_source}")
 
     with open("config.toml", "w", encoding="utf-8") as f:
         f.write(cfg)
+
+    return video_source
 
 
 def parse_topic_file(path: str) -> tuple[str, str]:
@@ -100,11 +106,13 @@ def main():
         print("No .txt files found in topics/.")
         return
 
-    build_config()
+    video_source = build_config()
     failed = []
 
     for topic_path in topic_files:
-        slug = re.sub(r"[^a-zA-Z0-9_-]", "_", os.path.splitext(os.path.basename(topic_path))[0]).lower()
+        slug = re.sub(
+            r"[^a-zA-Z0-9_-]", "_", os.path.splitext(os.path.basename(topic_path))[0]
+        ).lower()
         out_mp4 = os.path.join("rendered_videos", f"{slug}.mp4")
         if os.path.exists(out_mp4):
             print(f"Skipping {slug} (already in rendered_videos/).")
@@ -115,15 +123,23 @@ def main():
             print(f"Skipping empty topic file: {topic_path}")
             continue
 
-        print(f"=== Rendering {slug} (aspect={aspect}) ===")
+        print(f"=== Rendering {slug} (aspect={aspect}, source={video_source}) ===")
         tasks_dir = os.path.join("storage", "tasks")
         before = set(os.listdir(tasks_dir)) if os.path.exists(tasks_dir) else set()
 
         cmd = [
-            "uv", "run", "python", "cli.py",
-            "--video-subject", subject,
-            "--video-aspect", aspect,
-            "--stop-at", "video",
+            "uv",
+            "run",
+            "python",
+            "cli.py",
+            "--video-subject",
+            subject,
+            "--video-aspect",
+            aspect,
+            "--video-source",
+            video_source,
+            "--stop-at",
+            "video",
         ]
         res = subprocess.run(cmd, text=True, timeout=1500)
         if res.returncode != 0:
@@ -134,7 +150,7 @@ def main():
         after = set(os.listdir(tasks_dir)) if os.path.exists(tasks_dir) else set()
         new_dirs = list(after - before)
         candidates = []
-        for d in (new_dirs or list(after)):
+        for d in new_dirs or list(after):
             candidates.extend(glob.glob(os.path.join(tasks_dir, d, "final-*.mp4")))
         if not candidates:
             print(f"[ERROR] No final MP4 produced for {slug}")
